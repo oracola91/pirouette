@@ -224,9 +224,9 @@ impl WheelState {
         lock(&self.phase).pending = false;
     }
 
-    /// The wheel was filled for exactly these files. Linux sends the file list again at
-    /// the drop: filling the wheel once more then would take it back to its first set
-    /// and forget the arrow keys' pick, and the drop would run another item.
+    /// The wheel was filled for exactly these files. Linux gets the file list more than
+    /// once per drag, also at the drop: filling the wheel again would take it back to its
+    /// first set and forget the arrow keys' pick, and the drop would run another item.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub fn filled_for(&self, paths: &[String]) -> bool {
         let pending = lock(&self.phase).pending;

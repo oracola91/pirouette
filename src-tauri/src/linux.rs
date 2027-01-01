@@ -407,7 +407,7 @@ fn connect_drop(app: AppHandle, webview: webkit2gtk::WebView) {
         let ask = !std::mem::replace(&mut s.borrow_mut().requested, true);
         if ask {
             w.drag_get_data(ctx, &list, time);
-            follow_pick(a.clone(), s.clone());
+            follow_pick(a.clone(), s.clone(), w.clone(), list.clone());
         }
         let hover = hover_at(&a, x, y);
         let mut st = s.borrow_mut();
@@ -430,10 +430,9 @@ fn connect_drop(app: AppHandle, webview: webkit2gtk::WebView) {
             st.paths = paths.clone();
             st.waiting_drop.take()
         };
-        // At the drop the list comes a second time: a wheel already filled for these
-        // files stays on the set it shows.
-        let filled = waiting.is_some() && a.state::<WheelState>().filled_for(&paths);
-        if !paths.is_empty() && !filled {
+        // The list comes again at the drop: a wheel already filled for these files stays
+        // on the set it shows.
+        if !paths.is_empty() && !a.state::<WheelState>().filled_for(&paths) {
             trigger::files_entered(&a, paths.clone());
         }
         if let Some(drop_time) = waiting {
@@ -486,14 +485,20 @@ fn connect_drop(app: AppHandle, webview: webkit2gtk::WebView) {
 
 /// While a drag is over the wheel, answers again when the arrow keys changed what a drop
 /// in the middle does: GTK asks only when the mouse moves. Ends when the drag leaves.
-fn follow_pick(app: AppHandle, state: Rc<RefCell<DropState>>) {
+fn follow_pick(app: AppHandle, state: Rc<RefCell<DropState>>, webview: webkit2gtk::WebView, list: gdk::Atom) {
     glib::timeout_add_local(POLL, move || {
         let mut st = state.borrow_mut();
         let Some((ctx, last)) = st.answered.clone() else {
             return glib::ControlFlow::Break;
         };
-        if st.action(&app, &ctx) != last {
-            st.answer(&app, &ctx, 0);
+        let action = st.action(&app, &ctx);
+        if action != last {
+            st.answered = Some((ctx.clone(), action));
+            // The handler for the file list may run inside the call, and needs the state.
+            drop(st);
+            // On Wayland GTK passes an answer on only after a motion or a file list, so
+            // this asks for the list again and the answer goes out with it.
+            webview.drag_get_data(&ctx, &list, 0);
         }
         glib::ControlFlow::Continue
     });
