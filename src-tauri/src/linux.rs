@@ -369,6 +369,22 @@ struct DropState {
     /// A drop arrived before the file list did: its time stamp, to finish it later.
     waiting_drop: Option<u32>,
     hover: Option<Hover>,
+    /// The drag over the wheel and the last answer it got.
+    answered: Option<(gdk::DragContext, gdk::DragAction)>,
+}
+
+impl DropState {
+    /// Answers the drag `ctx` for where it is now. GTK wants an answer to every motion.
+    fn answer(&mut self, app: &AppHandle, ctx: &gdk::DragContext, time: u32) {
+        let action = self.action(app, ctx);
+        ctx.drag_status(action, time);
+        self.answered = Some((ctx.clone(), action));
+    }
+
+    fn action(&self, app: &AppHandle, ctx: &gdk::DragContext) -> gdk::DragAction {
+        let ready = !self.paths.is_empty() && self.hover.is_some_and(|h| trigger::accepts_drop(app, h));
+        answer(ctx.actions(), ready)
+    }
 }
 
 /// Takes over drag and drop on the wheel's web view from WebKit.
@@ -391,12 +407,12 @@ fn connect_drop(app: AppHandle, webview: webkit2gtk::WebView) {
         let ask = !std::mem::replace(&mut s.borrow_mut().requested, true);
         if ask {
             w.drag_get_data(ctx, &list, time);
+            follow_pick(a.clone(), s.clone());
         }
         let hover = hover_at(&a, x, y);
         let mut st = s.borrow_mut();
         set_hover(&a, &mut st, hover);
-        let ready = hover.segment.is_some() && !st.paths.is_empty();
-        ctx.drag_status(answer(ctx.actions(), ready), time);
+        st.answer(&a, ctx, time);
         true
     });
 
@@ -409,10 +425,10 @@ fn connect_drop(app: AppHandle, webview: webkit2gtk::WebView) {
             .filter_map(|uri| glib::filename_from_uri(uri).ok())
             .map(|(path, _)| path.to_string_lossy().into_owned())
             .collect();
-        let (waiting, hover) = {
+        let waiting = {
             let mut st = s.borrow_mut();
             st.paths = paths.clone();
-            (st.waiting_drop.take(), st.hover)
+            st.waiting_drop.take()
         };
         // At the drop the list comes a second time: a wheel already filled for these
         // files stays on the set it shows.
@@ -426,8 +442,11 @@ fn connect_drop(app: AppHandle, webview: webkit2gtk::WebView) {
         }
         // The first motion answered "no" because the files weren't known yet; answer
         // again now, so a drop made without moving the mouse isn't refused.
-        let ready = hover.is_some_and(|h| h.segment.is_some()) && !paths.is_empty();
-        ctx.drag_status(answer(ctx.actions(), ready), time);
+        let mut st = s.borrow_mut();
+        // Not when the drag left the wheel while the list was on its way.
+        if st.requested {
+            st.answer(&a, ctx, time);
+        }
     });
 
     let (a, s, list) = (app.clone(), state.clone(), uri_list);
@@ -460,7 +479,23 @@ fn connect_drop(app: AppHandle, webview: webkit2gtk::WebView) {
         let mut st = s.borrow_mut();
         st.requested = false;
         st.paths.clear();
+        st.answered = None;
         set_hover(&a, &mut st, Hover::NONE);
+    });
+}
+
+/// While a drag is over the wheel, answers again when the arrow keys changed what a drop
+/// in the middle does: GTK asks only when the mouse moves. Ends when the drag leaves.
+fn follow_pick(app: AppHandle, state: Rc<RefCell<DropState>>) {
+    glib::timeout_add_local(POLL, move || {
+        let mut st = state.borrow_mut();
+        let Some((ctx, last)) = st.answered.clone() else {
+            return glib::ControlFlow::Break;
+        };
+        if st.action(&app, &ctx) != last {
+            st.answer(&app, &ctx, 0);
+        }
+        glib::ControlFlow::Continue
     });
 }
 
