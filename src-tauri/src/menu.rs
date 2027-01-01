@@ -50,7 +50,7 @@ pub fn build(app: &App) -> tauri::Result<()> {
     // macOS: a template icon it tints to match the menu bar, light or dark. Windows'
     // tray can be light or dark too, so it gets the coloured app icon instead.
     #[cfg(target_os = "macos")]
-    let tray = TrayIconBuilder::with_id("main").icon(tauri::include_image!("./icons/tray.png")).icon_as_template(true);
+    let tray = TrayIconBuilder::with_id("main").icon_templated(tauri::include_image!("./icons/tray.png"));
     #[cfg(not(target_os = "macos"))]
     let tray = match app.default_window_icon() {
         Some(icon) => TrayIconBuilder::with_id("main").icon(icon.clone()),
