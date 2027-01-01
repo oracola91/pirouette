@@ -395,15 +395,8 @@ fn connect_drop(app: AppHandle, webview: webkit2gtk::WebView) {
         let hover = hover_at(&a, x, y);
         let mut st = s.borrow_mut();
         set_hover(&a, &mut st, hover);
-        // Copy over a format, nothing anywhere else. Never "move", even with Shift held,
-        // and only if the source allows a copy.
-        let can_copy = ctx.actions().contains(gdk::DragAction::COPY);
-        let action = if hover.segment.is_some() && !st.paths.is_empty() && can_copy {
-            gdk::DragAction::COPY
-        } else {
-            gdk::DragAction::empty()
-        };
-        ctx.drag_status(action, time);
+        let ready = hover.segment.is_some() && !st.paths.is_empty();
+        ctx.drag_status(answer(ctx.actions(), ready), time);
         true
     });
 
@@ -421,7 +414,10 @@ fn connect_drop(app: AppHandle, webview: webkit2gtk::WebView) {
             st.paths = paths.clone();
             (st.waiting_drop.take(), st.hover)
         };
-        if !paths.is_empty() {
+        // At the drop the list comes a second time: a wheel already filled for these
+        // files stays on the set it shows.
+        let filled = waiting.is_some() && a.state::<WheelState>().filled_for(&paths);
+        if !paths.is_empty() && !filled {
             trigger::files_entered(&a, paths.clone());
         }
         if let Some(drop_time) = waiting {
@@ -430,14 +426,8 @@ fn connect_drop(app: AppHandle, webview: webkit2gtk::WebView) {
         }
         // The first motion answered "no" because the files weren't known yet; answer
         // again now, so a drop made without moving the mouse isn't refused.
-        let can_copy = ctx.actions().contains(gdk::DragAction::COPY);
-        let over_format = hover.is_some_and(|h| h.segment.is_some());
-        let action = if over_format && !paths.is_empty() && can_copy {
-            gdk::DragAction::COPY
-        } else {
-            gdk::DragAction::empty()
-        };
-        ctx.drag_status(action, time);
+        let ready = hover.is_some_and(|h| h.segment.is_some()) && !paths.is_empty();
+        ctx.drag_status(answer(ctx.actions(), ready), time);
     });
 
     let (a, s, list) = (app.clone(), state.clone(), uri_list);
@@ -474,6 +464,17 @@ fn connect_drop(app: AppHandle, webview: webkit2gtk::WebView) {
     });
 }
 
+/// The wheel's answer to a drag that offers `offered`: "copy" when a drop here would do
+/// something, nothing otherwise, and never "move". On X11, GTK file managers offer only
+/// "move" while Shift is held; "copy" is an answer the drag protocol always allows.
+fn answer(offered: gdk::DragAction, ready: bool) -> gdk::DragAction {
+    if ready && offered.intersects(gdk::DragAction::COPY | gdk::DragAction::MOVE) {
+        gdk::DragAction::COPY
+    } else {
+        gdk::DragAction::empty()
+    }
+}
+
 fn hover_at(app: &AppHandle, x: i32, y: i32) -> Hover {
     let n = wheel::lock(&app.state::<WheelState>().formats).len();
     wheel::hover_in_window(f64::from(x), f64::from(y), wheel::side(), n)
@@ -490,4 +491,22 @@ fn finish(app: &AppHandle, ctx: &gdk::DragContext, x: i32, y: i32, paths: Vec<St
     let converted = trigger::drop_on_wheel(app, hover_at(app, x, y), paths);
     // `false`: the file manager must never delete the original.
     ctx.drag_finish(converted, false, time);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::answer;
+    use gdk::DragAction;
+
+    #[test]
+    fn a_drop_is_answered_with_copy_even_when_shift_allows_only_move() {
+        let (copy, moving, none) = (DragAction::COPY, DragAction::MOVE, DragAction::empty());
+        assert_eq!(answer(copy | moving, true), copy);
+        // Shift held on X11: GTK file managers offer "move" alone.
+        assert_eq!(answer(moving, true), copy);
+        // Nothing to convert here, or a source that only links.
+        assert_eq!(answer(copy | moving, false), none);
+        assert_eq!(answer(DragAction::LINK, true), none);
+        assert_eq!(answer(none, true), none);
+    }
 }

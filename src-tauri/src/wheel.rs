@@ -224,6 +224,15 @@ impl WheelState {
         lock(&self.phase).pending = false;
     }
 
+    /// The wheel was filled for exactly these files. Linux sends the file list again at
+    /// the drop: filling the wheel once more then would take it back to its first set
+    /// and forget the arrow keys' pick, and the drop would run another item.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn filled_for(&self, paths: &[String]) -> bool {
+        let pending = lock(&self.phase).pending;
+        !pending && !paths.is_empty() && *lock(&self.paths) == paths
+    }
+
     /// Wheel `generation` is still open and still waiting for its files.
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub fn still_waiting(&self, generation: u64) -> bool {
@@ -492,5 +501,21 @@ mod tests {
         assert!(state.still_waiting(g));
         state.files_known();
         assert!(!state.still_waiting(g));
+    }
+
+    #[test]
+    fn a_wheel_is_filled_once_for_the_same_files() {
+        let state = WheelState::default();
+        let files = vec!["/a.png".to_string(), "/b.png".to_string()];
+        state.open(true);
+        // Opened before the files were known: a fast drop still has to fill it.
+        assert!(!state.filled_for(&files));
+        *lock(&state.paths) = files.clone();
+        assert!(!state.filled_for(&files));
+        state.files_known();
+        assert!(state.filled_for(&files));
+        // Other files, or none, are not the ones on the wheel.
+        assert!(!state.filled_for(&files[..1]));
+        assert!(!state.filled_for(&[]));
     }
 }
