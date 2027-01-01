@@ -505,9 +505,8 @@ fn step(picked: Option<usize>, n: usize, clockwise: bool) -> usize {
 }
 
 /// Whether a drop here would do something: on a segment, or on the hub once the arrow
-/// keys picked one. The drop targets (macOS, Windows) take the file only then, so
-/// anywhere else the system slides it back.
-#[cfg(any(target_os = "macos", windows))]
+/// keys picked one. The drop targets take the file only then, so anywhere else the
+/// system slides it back.
 pub(crate) fn accepts_drop(app: &AppHandle, hover: Hover) -> bool {
     with_pick(app, hover).segment.is_some()
 }
